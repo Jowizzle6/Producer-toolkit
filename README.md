@@ -142,6 +142,18 @@ The app creates a new folder named after the song. If that folder already exists
 
 Demucs can take a while, especially on longer songs. The first run may also download a Demucs model.
 
+In 2-stem mode, a successful result contains:
+
+```text
+vocals.wav
+no_vocals.wav
+```
+
+The app checks that both files exist, shows their durations and sizes, and
+labels the run complete before showing the individual WAV and ZIP downloads.
+On Streamlit Community Cloud, a four-minute song may take several minutes to
+process and can be limited by the free server's memory or runtime.
+
 ## Riff Key Finder
 
 1. Open **Riff Key Finder**.

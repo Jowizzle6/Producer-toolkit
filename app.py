@@ -14,7 +14,12 @@ from pathlib import Path
 import numpy as np
 import streamlit as st
 
-from producer_toolkit.audio_tools import command_exists, run_demucs
+from producer_toolkit.audio_tools import (
+    audio_duration_seconds,
+    command_exists,
+    run_demucs,
+    stem_manifest,
+)
 from producer_toolkit.checklists import mix_checklist_markdown
 from producer_toolkit.file_utils import AUDIO_EXTENSIONS, clean_name
 from producer_toolkit.riff_key_finder import (
@@ -170,6 +175,19 @@ def zip_folder(folder: Path) -> bytes:
             if file_path.is_file():
                 zip_file.write(file_path, file_path.relative_to(folder))
     return buffer.getvalue()
+
+
+def format_duration(seconds: float | None) -> str:
+    """Format an optional duration as minutes and seconds."""
+    if seconds is None:
+        return "Unknown"
+    minutes, remaining_seconds = divmod(seconds, 60)
+    return f"{int(minutes)}:{remaining_seconds:04.1f}"
+
+
+def format_megabytes(size_bytes: int) -> str:
+    """Format bytes for a simple stem completion report."""
+    return f"{size_bytes / (1024 * 1024):.1f} MB"
 
 
 def save_uploaded_audio(uploaded_file, temp_dir: str) -> Path:
@@ -400,7 +418,14 @@ def page_stem_splitter() -> None:
             st.error("Please use MP3, WAV, AIFF, AIF, or FLAC.")
             return
 
-        for state_key in ("stem_zip_data", "stem_zip_name", "stem_output_path"):
+        for state_key in (
+            "stem_zip_data",
+            "stem_zip_name",
+            "stem_output_path",
+            "stem_downloads",
+            "stem_manifest",
+            "stem_source_duration",
+        ):
             st.session_state.pop(state_key, None)
 
         output_folder.mkdir(parents=True, exist_ok=True)
@@ -412,13 +437,31 @@ def page_stem_splitter() -> None:
             with st.status("Splitting stems with Demucs. This can take a while...", expanded=True) as status:
                 try:
                     status.write("Preparing local audio file...")
+                    source_duration = audio_duration_seconds(input_path)
                     status.write("Running Demucs...")
                     result_folder = run_demucs(input_path, output_folder, song_name, mode)
-                    status.update(label="Stem split complete.", state="complete")
-                    st.success("Done. Your stems were saved safely.")
+                    manifest = stem_manifest(result_folder, mode)
+                    stem_downloads = {
+                        str(item["name"]): Path(item["path"]).read_bytes()
+                        for item in manifest
+                    }
                     st.session_state["stem_zip_data"] = zip_folder(result_folder)
                     st.session_state["stem_zip_name"] = f"{result_folder.name}.zip"
                     st.session_state["stem_output_path"] = str(result_folder)
+                    st.session_state["stem_downloads"] = stem_downloads
+                    st.session_state["stem_manifest"] = [
+                        {
+                            "name": item["name"],
+                            "size_bytes": item["size_bytes"],
+                            "duration_seconds": item["duration_seconds"],
+                        }
+                        for item in manifest
+                    ]
+                    st.session_state["stem_source_duration"] = source_duration
+                    status.update(
+                        label=f"Stem split complete: {len(manifest)} of {len(manifest)} stems ready.",
+                        state="complete",
+                    )
                 except RuntimeError as error:
                     status.update(label="Stem split stopped.", state="error")
                     st.error(str(error))
@@ -427,7 +470,46 @@ def page_stem_splitter() -> None:
     zip_data = st.session_state.get("stem_zip_data")
     zip_name = st.session_state.get("stem_zip_name")
     if zip_data and zip_name:
-        st.success("Your latest stem export is ready to save.")
+        manifest = st.session_state.get("stem_manifest", [])
+        source_duration = st.session_state.get("stem_source_duration")
+        st.success(f"Complete: {len(manifest)} of {len(manifest)} stems are ready.")
+
+        if manifest:
+            st.dataframe(
+                [
+                    {
+                        "Stem": item["name"],
+                        "Duration": format_duration(item["duration_seconds"]),
+                        "Size": format_megabytes(int(item["size_bytes"])),
+                        "Full song": (
+                            "Yes"
+                            if source_duration is None
+                            or item["duration_seconds"] is None
+                            or abs(float(item["duration_seconds"]) - float(source_duration)) < 1.0
+                            else "Check"
+                        ),
+                    }
+                    for item in manifest
+                ],
+                hide_index=True,
+                use_container_width=True,
+            )
+
+        stem_downloads = st.session_state.get("stem_downloads", {})
+        if stem_downloads:
+            st.subheader("Download Individual Stems")
+            columns = st.columns(len(stem_downloads))
+            for column, (stem_name, stem_data) in zip(columns, stem_downloads.items()):
+                column.download_button(
+                    f"Download {stem_name}",
+                    data=stem_data,
+                    file_name=stem_name,
+                    mime="audio/wav",
+                    on_click="ignore",
+                    use_container_width=True,
+                )
+
+        st.subheader("Download Everything")
         st.download_button(
             "Download Stems as ZIP",
             data=zip_data,
