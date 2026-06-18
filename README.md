@@ -55,6 +55,12 @@ Demucs is a heavy machine-learning package. Stem splitting may be slow on a host
 
 On Streamlit Cloud, you will not be able to open a server output folder in Finder. Use the **Download Stems as ZIP** button after a split finishes.
 
+The deployed app cannot write directly into folders on your Mac. Web browsers
+do not allow a remote server to choose arbitrary local folders. Clicking
+**Download Stems as ZIP** sends the finished export through your browser,
+normally into your Mac's Downloads folder. Your browser may ask where to save it
+if "Ask where to save each file before downloading" is enabled.
+
 ## macOS Setup
 
 Open Terminal, then follow these steps.

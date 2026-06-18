@@ -149,6 +149,11 @@ def default_export_folder() -> str:
     return str(Path(tempfile.gettempdir()) / "producer-toolkit-exports")
 
 
+def is_hosted_app() -> bool:
+    """Treat non-macOS environments as hosted for this macOS-focused app."""
+    return platform.system() != "Darwin"
+
+
 def open_folder_button(folder: Path) -> None:
     """Open a folder in Finder when the app is running locally on macOS."""
     if platform.system() != "Darwin":
@@ -362,14 +367,23 @@ def page_stem_splitter() -> None:
     st.write("Split a local audio file into stems using Demucs. Originals are left untouched.")
     show_tool_status()
 
+    if is_hosted_app():
+        st.info(
+            "This deployed app runs on a remote Streamlit server. After splitting, "
+            "use Download Stems as ZIP to save the files to your Mac."
+        )
+
     uploaded_file = st.file_uploader(
         "Drop or choose an audio file",
         type=["mp3", "wav", "aiff", "aif", "flac"],
     )
-    output_folder = folder_input(
-        "Output folder",
-        default_export_folder(),
-    )
+    if is_hosted_app():
+        output_folder = Path(default_export_folder())
+    else:
+        output_folder = folder_input(
+            "Output folder",
+            default_export_folder(),
+        )
     mode = st.radio(
         "Separation mode",
         ["2 stems: vocals and instrumental", "4 stems: vocals, drums, bass, and other"],
@@ -386,6 +400,9 @@ def page_stem_splitter() -> None:
             st.error("Please use MP3, WAV, AIFF, AIF, or FLAC.")
             return
 
+        for state_key in ("stem_zip_data", "stem_zip_name", "stem_output_path"):
+            st.session_state.pop(state_key, None)
+
         output_folder.mkdir(parents=True, exist_ok=True)
         song_name = clean_name(Path(uploaded_file.name).stem, "Split_Stems")
 
@@ -399,18 +416,32 @@ def page_stem_splitter() -> None:
                     result_folder = run_demucs(input_path, output_folder, song_name, mode)
                     status.update(label="Stem split complete.", state="complete")
                     st.success("Done. Your stems were saved safely.")
-                    st.code(str(result_folder))
-                    st.download_button(
-                        "Download Stems as ZIP",
-                        zip_folder(result_folder),
-                        file_name=f"{result_folder.name}.zip",
-                        mime="application/zip",
-                    )
-                    open_folder_button(result_folder)
+                    st.session_state["stem_zip_data"] = zip_folder(result_folder)
+                    st.session_state["stem_zip_name"] = f"{result_folder.name}.zip"
+                    st.session_state["stem_output_path"] = str(result_folder)
                 except RuntimeError as error:
                     status.update(label="Stem split stopped.", state="error")
                     st.error(str(error))
                     st.info("Check the setup steps in README.md, then try again.")
+
+    zip_data = st.session_state.get("stem_zip_data")
+    zip_name = st.session_state.get("stem_zip_name")
+    if zip_data and zip_name:
+        st.success("Your latest stem export is ready to save.")
+        st.download_button(
+            "Download Stems as ZIP",
+            data=zip_data,
+            file_name=str(zip_name),
+            mime="application/zip",
+            type="primary",
+            on_click="ignore",
+        )
+        if is_hosted_app():
+            st.caption("The ZIP will be saved by your browser, usually in your Mac Downloads folder.")
+        else:
+            output_path = Path(str(st.session_state.get("stem_output_path", "")))
+            st.code(str(output_path))
+            open_folder_button(output_path)
 
 
 def page_riff_key_finder() -> None:
